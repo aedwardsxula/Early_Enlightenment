@@ -498,6 +498,12 @@ Below is a structured summary of all tasks and features personally implemented b
 ### 9. Project Documentation & Setup Guides
 - Authored the project `README.md` detailing installation steps, Gradle/JDK requirements (Java 25 daemon / Java 17 compatibility), Cloudflare Worker configuration, feature walkthroughs, testing instructions, and task progress tables.
 
+### 10. Database Persistence & Final Feature Polish
+- **Room Database Integration**: Migrated in-memory `mutableStateListOf` logic to a robust local Room SQLite database (`Database.kt`). Built `AppDao` and Entity classes for persisting daily `CheckInRecord`, `JournalEntry`, and `PastQuote`. 
+- **AI Summary Correction**: Made the AI check-in reflection box editable, allowing users to manually correct/tweak the generated AI insight before saving it to the database.
+- **3D Flip Quote Card**: Upgraded the daily quote display on the Home screen into an interactive, animated 3D card. Tapping the card flips it over to reveal the personalized AI-suggested step.
+- **Smart AI Situation Quotes**: Re-routed quote generation to Cloudflare Workers AI based directly on user thought context. Programmed the AI prompt to cross-reference the `PastQuote` database table to ensure no repeated quotes or goals are served to the user.
+
 ---
 
 ## Testing the Application
@@ -688,6 +694,9 @@ The project is currently in active development, with features integrated across 
 | **Task 14 — Feelings Selection Screen** | Jaydan Bridges | ✅ **Completed** | Grid of 12 selectable emotion chips across categories with custom AI mood support advice. |
 | **Task 15 — AI Considers Selected Feelings** | Jaydan Bridges | ✅ **Completed** | Integrated active selected emotions as AI context across Journal and Steps screens. |
 | **Task 17 — AI Goal Step Suggestion** | Jaydan Bridges | ✅ **Completed** | Personal Goal Step Suggestion card generating small, realistic steps toward personal wellness goals. |
+| **Room DB Integration** | Jaydan Bridges | ✅ **Completed** | Set up `AppDatabase` to persist users' check-ins, journal entries, and past quotes/goals. |
+| **AI Summary Correction** | Jaydan Bridges | ✅ **Completed** | Check-in reflection is now editable so users can tweak the summary before saving. |
+| **Interactive Flip Card** | Jaydan Bridges | ✅ **Completed** | Implemented the 3D flip card feature on the Home screen to reveal AI quotes/goals. |
 | **AI Tutor Integration** | Team | ✅ **Completed & Verified** | Connected to Cloudflare Workers AI (`early-enlightenment-aicopy.jbridg2.workers.dev`). Verified live on emulator. |
 | **Theme & Navigation** | Team | ✅ **Completed & Verified** | Material 3 theme (`TrippleThreatTheme`), top app bar, and bottom navigation bar active. |
 

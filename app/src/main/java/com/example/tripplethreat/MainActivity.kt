@@ -4,11 +4,16 @@ import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -17,8 +22,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.Psychology
@@ -28,6 +35,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -59,7 +67,6 @@ fun getCurrentTimestamp(pattern: String = "h:mm:ss a"): String {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
         setContent {
             TrippleThreatTheme {
                 Surface(
@@ -80,6 +87,8 @@ enum class AppScreen {
 
 enum class DashboardTab(val title: String, val icon: ImageVector) {
     HOME("Home", Icons.Default.Home),
+    FEELINGS("Feelings", Icons.Default.Face),
+    JOURNAL("Journal", Icons.Default.Book),
     STEPS("Steps", Icons.Default.Checklist),
     LESSONS("Lessons", Icons.AutoMirrored.Filled.MenuBook),
     AI_TUTOR("AI Tutor", Icons.Default.SmartToy)
@@ -101,14 +110,6 @@ data class ChatMessage(
     val sender: String,
     val text: String,
     val timestamp: String = getCurrentTimestamp("h:mm:ss a")
-)
-
-data class CheckInRecord(
-    val thought: String,
-    val reflection: String,
-    val keywords: List<String>,
-    val quote: ApiNinjaQuote?,
-    val timestamp: String = getCurrentTimestamp("MMM dd, yyyy 'at' h:mm:ss a")
 )
 
 data class ActiveGoal(
@@ -142,7 +143,6 @@ val encouragementPool = listOf(
 suspend fun fetchQuotesFromApiNinjas(apiKey: String): List<ApiNinjaQuote> = withContext(Dispatchers.IO) {
     val quotes = mutableListOf<ApiNinjaQuote>()
     val url = URL("https://api.api-ninjas.com/v1/quotes")
-
     if (apiKey.isNotBlank()) {
         repeat(5) {
             try {
@@ -158,21 +158,17 @@ suspend fun fetchQuotesFromApiNinjas(apiKey: String): List<ApiNinjaQuote> = with
                     val jsonArray = JSONArray(text)
                     if (jsonArray.length() > 0) {
                         val obj = jsonArray.getJSONObject(0)
-                        quotes.add(
-                            ApiNinjaQuote(
-                                quote = obj.optString("quote", ""),
-                                author = obj.optString("author", "Unknown"),
-                                category = obj.optString("category", "")
-                            )
-                        )
+                        quotes.add(ApiNinjaQuote(
+                            quote = obj.optString("quote", ""),
+                            author = obj.optString("author", "Unknown"),
+                            category = obj.optString("category", "")
+                        ))
                     }
                 }
                 connection.disconnect()
-            } catch (_: Exception) {
-            }
+            } catch (_: Exception) {}
         }
     }
-
     if (quotes.size < 5) {
         val fallbackPool = listOf(
             ApiNinjaQuote("Success is not final, failure is not fatal: it is the courage to continue that counts.", "Winston Churchill"),
@@ -183,67 +179,32 @@ suspend fun fetchQuotesFromApiNinjas(apiKey: String): List<ApiNinjaQuote> = with
             ApiNinjaQuote("Act as if what you do makes a difference. It does.", "William James"),
             ApiNinjaQuote("What you do today can improve all your tomorrows.", "Ralph Marston")
         )
-        val missing = 5 - quotes.size
-        quotes.addAll(fallbackPool.shuffled().take(missing))
+        quotes.addAll(fallbackPool.shuffled().take(5 - quotes.size))
     }
     quotes.take(5)
 }
 
 fun extractTop5Keywords(quotes: List<ApiNinjaQuote>): List<String> {
-    val stopWords = setOf(
-        "the", "and", "a", "of", "to", "in", "is", "it", "you", "that", "was", "for", "on", "are",
-        "with", "as", "i", "his", "they", "be", "at", "one", "have", "this", "from", "or", "had",
-        "by", "not", "word", "but", "what", "some", "we", "can", "out", "other", "were", "all",
-        "there", "when", "up", "use", "your", "how", "said", "an", "each", "she", "which", "do",
-        "their", "time", "if", "will", "way", "about", "many", "then", "them", "write", "would",
-        "like", "so", "these", "her", "long", "make", "thing", "see", "him", "two", "has", "look",
-        "more", "day", "could", "go", "come", "did", "number", "sound", "no", "most", "people",
-        "my", "over", "know", "water", "than", "call", "first", "who", "may", "down", "side",
-        "been", "now", "find", "any", "new", "work", "part", "take", "get", "place", "made",
-        "live", "where", "after", "back", "little", "only", "round", "man", "year", "came",
-        "show", "every", "good", "me", "give", "our", "under", "name", "very", "through",
-        "just", "form", "sentence", "great", "think", "say", "help", "low", "line", "differ"
-    )
-
+    val stopWords = setOf("the", "and", "a", "of", "to", "in", "is", "it", "you", "that", "was", "for", "on", "are", "with", "as", "i", "his", "they", "be", "at", "one", "have", "this", "from", "or", "had", "by", "not", "word", "but", "what", "some", "we", "can", "out", "other", "were", "all", "there", "when", "up", "use", "your", "how", "said", "an", "each", "she", "which", "do", "their", "time", "if", "will", "way", "about", "many", "then", "them", "write", "would", "like", "so", "these", "her", "long", "make", "thing", "see", "him", "two", "has", "look", "more", "day", "could", "go", "come", "did", "number", "sound", "no", "most", "people", "my", "over", "know", "water", "than", "call", "first", "who", "may", "down", "side", "been", "now", "find", "any", "new", "work", "part", "take", "get", "place", "made", "live", "where", "after", "back", "little", "only", "round", "man", "year", "came", "show", "every", "good", "me", "give", "our", "under", "name", "very", "through", "just", "form", "sentence", "great", "think", "say", "help", "low", "line", "differ")
     val wordCounts = mutableMapOf<String, Int>()
-    for (quoteObj in quotes) {
-        val words = quoteObj.quote.lowercase()
-            .replace(Regex("[^a-zA-Z0-9\\s]"), "")
-            .split(Regex("\\s+"))
-            .filter { it.length >= 3 && !stopWords.contains(it) }
-
-        for (word in words) {
-            wordCounts[word] = (wordCounts[word] ?: 0) + 1
-        }
+    for (q in quotes) {
+        val words = q.quote.lowercase().replace(Regex("[^a-zA-Z0-9\\s]"), "").split(Regex("\\s+")).filter { it.length >= 3 && !stopWords.contains(it) }
+        for (w in words) wordCounts[w] = (wordCounts[w] ?: 0) + 1
     }
-
     val sorted = wordCounts.entries.sortedByDescending { it.value }.map { it.key }
-    return if (sorted.size >= 5) {
-        sorted.take(5)
-    } else {
-        val defaultKeywords = listOf("courage", "success", "future", "moments", "doubts")
-        (sorted + defaultKeywords).distinct().take(5)
-    }
+    return if (sorted.size >= 5) sorted.take(5) else (sorted + listOf("courage", "success", "future", "moments", "doubts")).distinct().take(5)
 }
 
 fun findBestMatchingQuote(selectedKeywords: Set<String>, quotes: List<ApiNinjaQuote>): ApiNinjaQuote {
-    if (quotes.isEmpty()) {
-        return ApiNinjaQuote("Believe you can and you're halfway there.", "Theodore Roosevelt")
-    }
+    if (quotes.isEmpty()) return ApiNinjaQuote("Believe you can and you're halfway there.", "Theodore Roosevelt")
     var bestQuote = quotes.first()
     var maxMatchCount = -1
-
-    for (quoteObj in quotes) {
-        val textLower = quoteObj.quote.lowercase()
-        var matches = 0
-        for (kw in selectedKeywords) {
-            if (textLower.contains(kw.lowercase())) {
-                matches++
-            }
-        }
+    for (q in quotes) {
+        val textLower = q.quote.lowercase()
+        val matches = selectedKeywords.count { textLower.contains(it.lowercase()) }
         if (matches > maxMatchCount) {
             maxMatchCount = matches
-            bestQuote = quoteObj
+            bestQuote = q
         }
     }
     return bestQuote
@@ -251,46 +212,42 @@ fun findBestMatchingQuote(selectedKeywords: Set<String>, quotes: List<ApiNinjaQu
 
 @Composable
 fun AppRoot() {
+    val context = LocalContext.current
+    val dao = remember { AppDatabase.getDatabase(context).appDao() }
+    
+    val checkInHistory by dao.getAllCheckIns().collectAsState(initial = emptyList())
+    val journalHistory by dao.getAllJournalEntries().collectAsState(initial = emptyList())
+    val quoteGoals by dao.getAllQuoteGoals().collectAsState(initial = emptyList())
+
     var currentScreen by remember { mutableStateOf(AppScreen.WELCOME) }
-    val checkInHistory = remember { mutableStateListOf<CheckInRecord>() }
     var activeSelfCareGoal by remember { mutableStateOf<ActiveGoal?>(null) }
-    var currentAffirmation by remember {
-        mutableStateOf("I am capable, resilient, and taking positive steps toward my wellness.")
-    }
+    var activeFeelings by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var currentAffirmation by remember { mutableStateOf("I am capable, resilient, and taking positive steps toward my wellness.") }
     val lessonHistory = remember { mutableStateListOf<LessonActivity>() }
 
     var currentEncouragement by remember {
-        mutableStateOf(
-            EncouragementRecord(
-                message = encouragementPool.first(),
-                timestamp = getCurrentTimestamp("h:mm:ss a"),
-                triggerSource = "Initial"
-            )
-        )
+        mutableStateOf(EncouragementRecord(message = encouragementPool.first(), timestamp = getCurrentTimestamp("h:mm:ss a"), triggerSource = "Initial"))
     }
     var encouragementViewCount by remember { mutableIntStateOf(1) }
+    val coroutineScope = rememberCoroutineScope()
 
     fun triggerNewEncouragement(source: String = "Step Completion") {
         val nextMsg = encouragementPool.filter { it != currentEncouragement.message }.random()
-        currentEncouragement = EncouragementRecord(
-            message = nextMsg,
-            timestamp = getCurrentTimestamp("h:mm:ss a"),
-            triggerSource = source
-        )
+        currentEncouragement = EncouragementRecord(message = nextMsg, timestamp = getCurrentTimestamp("h:mm:ss a"), triggerSource = source)
         encouragementViewCount++
     }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = LightBlueBackground
-    ) {
+    Surface(modifier = Modifier.fillMaxSize(), color = LightBlueBackground) {
         when (currentScreen) {
             AppScreen.WELCOME -> {
                 HomeScreen(
                     onStartLearning = { currentScreen = AppScreen.DASHBOARD },
+                    dao = dao,
                     checkInHistory = checkInHistory,
-                    onAddCheckIn = { record ->
-                        checkInHistory.add(0, record)
+                    quoteGoals = quoteGoals,
+                    activeFeelings = activeFeelings,
+                    onAddCheckIn = { record -> 
+                        coroutineScope.launch { dao.insertCheckIn(record) }
                         triggerNewEncouragement("Completed Check-in Step")
                     },
                     activeSelfCareGoal = activeSelfCareGoal,
@@ -302,7 +259,11 @@ fun AppRoot() {
             AppScreen.DASHBOARD -> {
                 MainDashboardScreen(
                     onNavigateHome = { currentScreen = AppScreen.WELCOME },
+                    dao = dao,
                     checkInHistory = checkInHistory,
+                    journalHistory = journalHistory,
+                    activeFeelings = activeFeelings,
+                    onFeelingsChanged = { activeFeelings = it },
                     activeSelfCareGoal = activeSelfCareGoal,
                     onSelectGoal = { goal ->
                         activeSelfCareGoal = goal
@@ -325,14 +286,55 @@ fun AppRoot() {
 }
 
 @Composable
+fun FlipCard(quoteGoal: QuoteGoalEntity) {
+    var flipped by remember { mutableStateOf(false) }
+    val rotation by animateFloatAsState(targetValue = if (flipped) 180f else 0f, animationSpec = tween(500), label = "flip")
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(160.dp)
+            .clickable { flipped = !flipped }
+            .graphicsLayer {
+                rotationY = rotation
+                cameraDistance = 12f * density
+            }
+    ) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            if (rotation <= 90f) {
+                Column(modifier = Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Daily Quote (Tap to Flip)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha=0.7f))
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text("\"${quoteGoal.quoteText}\"", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text("— ${quoteGoal.quoteAuthor}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                }
+            } else {
+                Column(modifier = Modifier
+                    .padding(16.dp)
+                    .graphicsLayer { rotationY = 180f }, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Suggested Goal (Tap to Flip)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha=0.7f))
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(quoteGoal.goalSuggestion, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun HomeScreen(
     onStartLearning: () -> Unit,
-    checkInHistory: List<CheckInRecord> = emptyList(),
-    onAddCheckIn: (CheckInRecord) -> Unit = {},
-    activeSelfCareGoal: ActiveGoal? = null,
-    currentEncouragement: EncouragementRecord? = null,
-    encouragementViewCount: Int = 0,
-    onGetNewEncouragement: () -> Unit = {}
+    dao: AppDao,
+    checkInHistory: List<CheckInRecordEntity>,
+    quoteGoals: List<QuoteGoalEntity>,
+    activeFeelings: Set<String>,
+    onAddCheckIn: (CheckInRecordEntity) -> Unit,
+    activeSelfCareGoal: ActiveGoal?,
+    currentEncouragement: EncouragementRecord?,
+    encouragementViewCount: Int,
+    onGetNewEncouragement: () -> Unit
 ) {
     var checkInStep by remember { mutableStateOf(CheckInStep.IDLE) }
     var userThought by remember { mutableStateOf("") }
@@ -344,156 +346,80 @@ fun HomeScreen(
     var isLoadingQuotes by remember { mutableStateOf(false) }
     var isLoadingReflection by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
-
     val context = LocalContext.current
+
     var tts by remember { mutableStateOf<TextToSpeech?>(null) }
     var isSpeaking by remember { mutableStateOf(false) }
 
     DisposableEffect(context) {
         lateinit var speech: TextToSpeech
-        speech = TextToSpeech(context) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                speech.language = Locale.US
-            }
-        }
+        speech = TextToSpeech(context) { status -> if (status == TextToSpeech.SUCCESS) speech.language = Locale.US }
         tts = speech
-        onDispose {
-            speech.stop()
-            speech.shutdown()
+        onDispose { speech.stop(); speech.shutdown() }
+    }
+
+    LaunchedEffect(quoteGoals, activeFeelings) {
+        val today = SimpleDateFormat("MMM dd, yyyy", Locale.getDefault()).format(Date())
+        if (quoteGoals.none { it.timestamp.startsWith(today) }) {
+            try {
+                val past = quoteGoals.take(10).joinToString { it.quoteText }
+                val prompt = "Generate a motivational quote and a small self-care goal based on feelings: ${activeFeelings.joinToString()}. Do not use these past quotes: $past. Format the response exactly as: Quote: [quote] | Author: [author] | Goal: [goal]"
+                val res = queryCloudflareAI(prompt)
+                val parts = res.split("|")
+                var q = "Believe you can and you're halfway there."
+                var a = "Theodore Roosevelt"
+                var g = "Take a moment to breathe."
+                for (part in parts) {
+                    if (part.trim().startsWith("Quote:", ignoreCase = true)) q = part.substringAfter("Quote:").trim()
+                    if (part.trim().startsWith("Author:", ignoreCase = true)) a = part.substringAfter("Author:").trim()
+                    if (part.trim().startsWith("Goal:", ignoreCase = true)) g = part.substringAfter("Goal:").trim()
+                }
+                dao.insertQuoteGoal(QuoteGoalEntity(quoteText = q, quoteAuthor = a, goalSuggestion = g, timestamp = getCurrentTimestamp("MMM dd, yyyy 'at' h:mm:ss a")))
+            } catch (e: Exception) {}
         }
     }
 
     fun toggleSpeech(text: String) {
         val s = tts ?: return
-        if (s.isSpeaking) {
-            s.stop()
-            isSpeaking = false
-        } else {
-            s.speak(text, TextToSpeech.QUEUE_FLUSH, null, "Affirmations")
-            isSpeaking = true
-        }
+        if (s.isSpeaking) { s.stop(); isSpeaking = false } 
+        else { s.speak(text, TextToSpeech.QUEUE_FLUSH, null, "Affirmations"); isSpeaking = true }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(LightBlueBackground)
-            .padding(24.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.Top,
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = "Early Enlightenment",
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.primary
-            )
-
+    Box(modifier = Modifier.fillMaxSize().background(LightBlueBackground).padding(24.dp)) {
+        Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("Early Enlightenment", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
             Spacer(modifier = Modifier.height(4.dp))
-
-            Text(
-                text = "Your Mindful AI Companion",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.secondary
-            )
-
+            Text("Your Mindful AI Companion", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.secondary)
             Spacer(modifier = Modifier.height(24.dp))
+
+            quoteGoals.firstOrNull()?.let { currentDailyQuote ->
+                FlipCard(currentDailyQuote)
+                Spacer(modifier = Modifier.height(20.dp))
+            }
 
             when (checkInStep) {
                 CheckInStep.IDLE -> {
-                    Card(
-                        shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surface
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Psychology,
-                                contentDescription = "Mindfulness",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(56.dp)
-                            )
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Text(
-                                text = "Welcome to Early Enlightenment!",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-
-                            Spacer(modifier = Modifier.height(8.dp))
-
-                            Text(
-                                text = "Take a moment for yourself today. Share what's on your mind and receive a supportive reflection with inspiring quotes.",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-
                     currentEncouragement?.let { enc ->
-                        Spacer(modifier = Modifier.height(16.dp))
                         Card(
                             shape = RoundedCornerShape(20.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.padding(16.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(
-                                            imageVector = Icons.Default.AutoAwesome,
-                                            contentDescription = "Encouragement",
-                                            tint = MaterialTheme.colorScheme.onTertiaryContainer
-                                        )
+                                        Icon(Icons.Default.AutoAwesome, "Encouragement", tint = MaterialTheme.colorScheme.onTertiaryContainer)
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = "Daily Encouragement",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onTertiaryContainer
-                                        )
+                                        Text("Daily Encouragement", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onTertiaryContainer)
                                     }
-                                    Badge(
-                                        containerColor = MaterialTheme.colorScheme.primary
-                                    ) {
-                                        Text("Viewed: $encouragementViewCount")
-                                    }
+                                    Badge(containerColor = MaterialTheme.colorScheme.primary) { Text("Viewed: $encouragementViewCount") }
                                 }
                                 Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    text = "\"${enc.message}\"",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer
-                                )
+                                Text("\"${enc.message}\"", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onTertiaryContainer)
                                 Spacer(modifier = Modifier.height(6.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Timestamp: ${enc.timestamp} (${enc.triggerSource})",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.8f)
-                                    )
-                                    TextButton(onClick = onGetNewEncouragement) {
-                                        Text("New Encouragement")
-                                    }
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Timestamp: ${enc.timestamp} (${enc.triggerSource})", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.8f))
+                                    TextButton(onClick = onGetNewEncouragement) { Text("New Encouragement") }
                                 }
                             }
                         }
@@ -510,11 +436,7 @@ fun HomeScreen(
                             onClick = {
                                 isLoadingQuotes = true
                                 coroutineScope.launch {
-                                    val apiKey = try {
-                                        File("API_KEY.txt").readText().trim()
-                                    } catch (_: Exception) {
-                                        ""
-                                    }
+                                    val apiKey = try { File("API_KEY.txt").readText().trim() } catch (_: Exception) { "" }
                                     val quotes = fetchQuotesFromApiNinjas(apiKey)
                                     val topWords = extractTop5Keywords(quotes)
                                     fetchedQuotes = quotes
@@ -525,16 +447,11 @@ fun HomeScreen(
                                 }
                             },
                             shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(56.dp)
+                            modifier = Modifier.fillMaxWidth().height(56.dp)
                         ) {
                             Icon(Icons.Default.CheckCircle, contentDescription = null)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Begin your check-in",
-                                style = MaterialTheme.typography.titleLarge
-                            )
+                            Text("Begin your check-in", style = MaterialTheme.typography.titleLarge)
                         }
                     }
 
@@ -546,27 +463,12 @@ fun HomeScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.padding(16.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Active Goal",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                                    )
-                                    Badge {
-                                        Text(goal.timestamp)
-                                    }
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Active Goal", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                                    Badge { Text(goal.timestamp) }
                                 }
                                 Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = goal.text,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer
-                                )
+                                Text(goal.text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSecondaryContainer)
                             }
                         }
                     }
@@ -579,150 +481,69 @@ fun HomeScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.padding(16.dp)) {
-                                Text(
-                                    text = "My Past Check-Ins History",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
+                                Text("My Past Check-Ins History", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                                 Spacer(modifier = Modifier.height(12.dp))
                                 checkInHistory.take(3).forEach { record ->
                                     Card(
                                         colors = CardDefaults.cardColors(containerColor = LightBlueBackground),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(bottom = 8.dp)
+                                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
                                     ) {
                                         Column(modifier = Modifier.padding(12.dp)) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(
-                                                    text = "Check-in Done",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                                Badge {
-                                                    Text(record.timestamp)
-                                                }
+                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                                Text("Check-in Done", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                                Badge { Text(record.timestamp) }
                                             }
                                             Spacer(modifier = Modifier.height(4.dp))
-                                            Text(
-                                                text = "\"${record.thought}\"",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.Medium
-                                            )
+                                            Text("\"${record.thought}\"", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                                             Spacer(modifier = Modifier.height(2.dp))
-                                            Text(
-                                                text = record.reflection,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.secondary
-                                            )
+                                            Text(record.reflection, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                                         }
                                     }
                                 }
                             }
                         }
                     }
-
                     Spacer(modifier = Modifier.height(20.dp))
-
-                    OutlinedButton(
-                        onClick = onStartLearning,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Open Dashboard")
-                    }
+                    OutlinedButton(onClick = onStartLearning, modifier = Modifier.fillMaxWidth()) { Text("Open Dashboard") }
                 }
 
                 CheckInStep.FORM -> {
                     Card(
                         shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surface
-                        ),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(24.dp)) {
-                            Text(
-                                text = "What's been on your mind?",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-
+                            Text("What's been on your mind?", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                             Spacer(modifier = Modifier.height(6.dp))
-
-                            Text(
-                                text = "Express your thoughts freely below.",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.secondary
-                            )
-
+                            Text("Express your thoughts freely below.", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.secondary)
                             Spacer(modifier = Modifier.height(16.dp))
-
                             OutlinedTextField(
-                                value = userThought,
-                                onValueChange = { userThought = it },
+                                value = userThought, onValueChange = { userThought = it },
                                 placeholder = { Text("Type what you are feeling or thinking...") },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(140.dp),
+                                modifier = Modifier.fillMaxWidth().height(140.dp),
                                 enabled = !isLoadingReflection
                             )
-
                             Spacer(modifier = Modifier.height(16.dp))
-
-                            Text(
-                                text = "Select any 3 keywords from quotes (${selectedKeywords.size}/3):",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-
+                            Text("Select any 3 keywords from quotes (${selectedKeywords.size}/3):", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                             Spacer(modifier = Modifier.height(8.dp))
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                extractedKeywords.take(3).forEach { keyword ->
-                                    val isSelected = selectedKeywords.contains(keyword)
-                                    FilterChip(
-                                        selected = isSelected,
-                                        onClick = {
-                                            selectedKeywords = if (isSelected) {
-                                                selectedKeywords - keyword
-                                            } else {
-                                                if (selectedKeywords.size < 3) selectedKeywords + keyword else selectedKeywords
-                                            }
-                                        },
-                                        label = { Text(keyword) }
-                                    )
+                            
+                            val rows = extractedKeywords.chunked(3)
+                            rows.forEach { rowKw ->
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    rowKw.forEach { keyword ->
+                                        val isSelected = selectedKeywords.contains(keyword)
+                                        FilterChip(
+                                            selected = isSelected,
+                                            onClick = {
+                                                selectedKeywords = if (isSelected) selectedKeywords - keyword
+                                                else if (selectedKeywords.size < 3) selectedKeywords + keyword else selectedKeywords
+                                            },
+                                            label = { Text(keyword) }
+                                        )
+                                    }
                                 }
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                extractedKeywords.drop(3).forEach { keyword ->
-                                    val isSelected = selectedKeywords.contains(keyword)
-                                    FilterChip(
-                                        selected = isSelected,
-                                        onClick = {
-                                            selectedKeywords = if (isSelected) {
-                                                selectedKeywords - keyword
-                                            } else {
-                                                if (selectedKeywords.size < 3) selectedKeywords + keyword else selectedKeywords
-                                            }
-                                        },
-                                        label = { Text(keyword) }
-                                    )
-                                }
+                                Spacer(modifier = Modifier.height(6.dp))
                             }
 
                             Spacer(modifier = Modifier.height(20.dp))
@@ -732,30 +553,17 @@ fun HomeScreen(
                                 Spacer(modifier = Modifier.height(12.dp))
                             }
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                OutlinedButton(
-                                    onClick = { checkInStep = CheckInStep.IDLE },
-                                    modifier = Modifier.weight(1f),
-                                    enabled = !isLoadingReflection
-                                ) {
-                                    Text("Back")
-                                }
-
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                OutlinedButton(onClick = { checkInStep = CheckInStep.IDLE }, modifier = Modifier.weight(1f), enabled = !isLoadingReflection) { Text("Back") }
                                 Button(
                                     onClick = {
                                         if (userThought.isNotBlank() && selectedKeywords.size == 3 && !isLoadingReflection) {
                                             isLoadingReflection = true
                                             coroutineScope.launch {
-                                                val bestQuote = findBestMatchingQuote(selectedKeywords, fetchedQuotes)
-                                                matchingQuote = bestQuote
-
+                                                matchingQuote = findBestMatchingQuote(selectedKeywords, fetchedQuotes)
                                                 val prompt = "Provide a warm, supportive 2-sentence reflection for someone who expressed: '${userThought.trim()}' and selected keywords: ${selectedKeywords.joinToString()}."
                                                 try {
-                                                    val aiResult = queryCloudflareAI(prompt)
-                                                    reflectionText = aiResult
+                                                    reflectionText = queryCloudflareAI(prompt)
                                                 } catch (_: Exception) {
                                                     reflectionText = "Thank you for sharing your thoughts: '${userThought.trim()}'. It takes self-awareness to express how you feel. Take a gentle breath and acknowledge your efforts today."
                                                 } finally {
@@ -767,9 +575,7 @@ fun HomeScreen(
                                     },
                                     modifier = Modifier.weight(1.5f),
                                     enabled = userThought.isNotBlank() && selectedKeywords.size == 3 && !isLoadingReflection
-                                ) {
-                                    Text("Prepare Reflection")
-                                }
+                                ) { Text("Prepare Reflection") }
                             }
                         }
                     }
@@ -778,97 +584,43 @@ fun HomeScreen(
                 CheckInStep.REFLECTION -> {
                     Card(
                         shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surface
-                        ),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(24.dp)) {
-                            Text(
-                                text = "Your Personal Reflection",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-
+                            Text("Your Personal Reflection", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                             Spacer(modifier = Modifier.height(12.dp))
-
-                            Card(
-                                colors = CardDefaults.cardColors(
-                                    containerColor = LightBlueBackground
-                                ),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
+                            Card(colors = CardDefaults.cardColors(containerColor = LightBlueBackground), modifier = Modifier.fillMaxWidth()) {
                                 Column(modifier = Modifier.padding(16.dp)) {
-                                    Text(
-                                        text = "What you shared:",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
+                                    Text("What you shared:", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                                     Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = "\"$userThought\"",
-                                        style = MaterialTheme.typography.bodyLarge
-                                    )
+                                    Text("\"$userThought\"", style = MaterialTheme.typography.bodyLarge)
                                     if (selectedKeywords.isNotEmpty()) {
                                         Spacer(modifier = Modifier.height(8.dp))
-                                        Text(
-                                            text = "Selected Keywords: ${selectedKeywords.joinToString(", ")}",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.secondary
-                                        )
+                                        Text("Selected Keywords: ${selectedKeywords.joinToString(", ")}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.secondary)
                                     }
                                 }
                             }
-
                             Spacer(modifier = Modifier.height(16.dp))
-
                             matchingQuote?.let { q ->
                                 Card(
                                     shape = RoundedCornerShape(12.dp),
-                                    colors = CardDefaults.cardColors(
-                                        containerColor = MaterialTheme.colorScheme.primaryContainer
-                                    ),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(modifier = Modifier.padding(16.dp)) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(
-                                                imageVector = Icons.Default.FormatQuote,
-                                                contentDescription = "Quote",
-                                                tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                            )
+                                            Icon(Icons.Default.FormatQuote, "Quote", tint = MaterialTheme.colorScheme.onPrimaryContainer)
                                             Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = "Matching Quote:",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                                            )
+                                            Text("Matching Quote:", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
                                         }
                                         Spacer(modifier = Modifier.height(6.dp))
-                                        Text(
-                                            text = "\"${q.quote}\"",
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            fontWeight = FontWeight.Medium,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                                        )
+                                        Text("\"${q.quote}\"", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onPrimaryContainer)
                                         Spacer(modifier = Modifier.height(4.dp))
-                                        Text(
-                                            text = "— ${q.author}",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                                        )
+                                        Text("— ${q.author}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f))
                                         Spacer(modifier = Modifier.height(10.dp))
-                                        OutlinedButton(
-                                            onClick = { toggleSpeech("${q.quote}. $reflectionText") },
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Icon(
-                                                imageVector = if (isSpeaking) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                                                contentDescription = null
-                                            )
+                                        OutlinedButton(onClick = { toggleSpeech("${q.quote}. $reflectionText") }, modifier = Modifier.fillMaxWidth()) {
+                                            Icon(if (isSpeaking) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp, null)
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Text(if (isSpeaking) "Stop Audio" else "Listen Aloud")
                                         }
@@ -876,44 +628,30 @@ fun HomeScreen(
                                 }
                                 Spacer(modifier = Modifier.height(16.dp))
                             }
-
-                            Text(
-                                text = "Reflection Insight:",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
+                            
+                            OutlinedTextField(
+                                value = reflectionText,
+                                onValueChange = { reflectionText = it },
+                                label = { Text("Reflection Insight (Feel free to correct)") },
+                                modifier = Modifier.fillMaxWidth().height(150.dp)
                             )
-
-                            Spacer(modifier = Modifier.height(6.dp))
-
-                            Text(
-                                text = reflectionText,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-
                             Spacer(modifier = Modifier.height(24.dp))
-
                             Button(
                                 onClick = {
-                                    val record = CheckInRecord(
+                                    val record = CheckInRecordEntity(
                                         thought = userThought,
                                         reflection = reflectionText,
-                                        keywords = selectedKeywords.toList(),
-                                        quote = matchingQuote,
+                                        keywords = selectedKeywords.joinToString(","),
+                                        quoteText = matchingQuote?.quote,
+                                        quoteAuthor = matchingQuote?.author,
                                         timestamp = getCurrentTimestamp("MMM dd, yyyy 'at' h:mm:ss a")
                                     )
                                     onAddCheckIn(record)
-                                    userThought = ""
-                                    reflectionText = ""
-                                    selectedKeywords = emptySet()
-                                    matchingQuote = null
+                                    userThought = ""; reflectionText = ""; selectedKeywords = emptySet(); matchingQuote = null
                                     checkInStep = CheckInStep.IDLE
                                 },
                                 modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("Complete Check-in")
-                            }
+                            ) { Text("Complete Check-in") }
                         }
                     }
                 }
@@ -926,16 +664,20 @@ fun HomeScreen(
 @Composable
 fun MainDashboardScreen(
     onNavigateHome: () -> Unit,
-    checkInHistory: List<CheckInRecord> = emptyList(),
-    activeSelfCareGoal: ActiveGoal? = null,
-    onSelectGoal: (ActiveGoal) -> Unit = {},
-    currentAffirmation: String = "I am capable, resilient, and taking positive steps toward my wellness.",
-    onAffirmationChange: (String) -> Unit = {},
-    lessonHistory: List<LessonActivity> = emptyList(),
-    onCompleteLesson: (LessonActivity) -> Unit = {},
-    currentEncouragement: EncouragementRecord? = null,
-    encouragementViewCount: Int = 0,
-    onGetNewEncouragement: () -> Unit = {}
+    dao: AppDao,
+    checkInHistory: List<CheckInRecordEntity>,
+    journalHistory: List<JournalEntryEntity>,
+    activeFeelings: Set<String>,
+    onFeelingsChanged: (Set<String>) -> Unit,
+    activeSelfCareGoal: ActiveGoal?,
+    onSelectGoal: (ActiveGoal) -> Unit,
+    currentAffirmation: String,
+    onAffirmationChange: (String) -> Unit,
+    lessonHistory: List<LessonActivity>,
+    onCompleteLesson: (LessonActivity) -> Unit,
+    currentEncouragement: EncouragementRecord?,
+    encouragementViewCount: Int,
+    onGetNewEncouragement: () -> Unit
 ) {
     var selectedTab by remember { mutableStateOf(DashboardTab.HOME) }
 
@@ -943,17 +685,11 @@ fun MainDashboardScreen(
         topBar = {
             TopAppBar(
                 title = { Text(selectedTab.title) },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    titleContentColor = MaterialTheme.colorScheme.onPrimary
-                )
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.primary, titleContentColor = MaterialTheme.colorScheme.onPrimary)
             )
         },
         bottomBar = {
-            NavigationBar(
-                containerColor = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.onSurface
-            ) {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surface, contentColor = MaterialTheme.colorScheme.onSurface) {
                 DashboardTab.entries.forEach { tab ->
                     NavigationBarItem(
                         icon = { Icon(tab.icon, contentDescription = tab.title) },
@@ -965,12 +701,7 @@ fun MainDashboardScreen(
             }
         }
     ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(LightBlueBackground)
-                .padding(innerPadding)
-        ) {
+        Box(modifier = Modifier.fillMaxSize().background(LightBlueBackground).padding(innerPadding)) {
             when (selectedTab) {
                 DashboardTab.HOME -> HomeDashboardTab(
                     onNavigateHome = onNavigateHome,
@@ -981,16 +712,23 @@ fun MainDashboardScreen(
                     encouragementViewCount = encouragementViewCount,
                     onGetNewEncouragement = onGetNewEncouragement
                 )
+                DashboardTab.FEELINGS -> FeelingsScreen(
+                    activeFeelings = activeFeelings,
+                    onFeelingsChanged = onFeelingsChanged
+                )
+                DashboardTab.JOURNAL -> JournalScreen(
+                    dao = dao,
+                    activeFeelings = activeFeelings,
+                    journalHistory = journalHistory
+                )
                 DashboardTab.STEPS -> StepsScreen(
                     currentAffirmation = currentAffirmation,
                     onAffirmationChange = onAffirmationChange,
+                    activeFeelings = activeFeelings,
                     activeGoal = activeSelfCareGoal,
                     onSelectGoal = onSelectGoal
                 )
-                DashboardTab.LESSONS -> LessonsScreen(
-                    lessonHistory = lessonHistory,
-                    onCompleteLesson = onCompleteLesson
-                )
+                DashboardTab.LESSONS -> LessonsScreen(lessonHistory = lessonHistory, onCompleteLesson = onCompleteLesson)
                 DashboardTab.AI_TUTOR -> AiTutorScreen()
             }
         }
@@ -998,47 +736,135 @@ fun MainDashboardScreen(
 }
 
 @Composable
+fun FeelingsScreen(activeFeelings: Set<String>, onFeelingsChanged: (Set<String>) -> Unit) {
+    val allEmotions = listOf("Positive", "Relaxed", "Challenging", "Happy", "Sad", "Anxious", "Energized", "Tired", "Focused", "Distracted", "Motivated", "Stressed")
+    
+    Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text("How are you feeling today?", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
+        Text("Select up to 3 emotions to set context for AI reflections and steps.", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.secondary)
+        
+        LazyVerticalGrid(columns = GridCells.Fixed(3), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(allEmotions) { emotion ->
+                val isSelected = activeFeelings.contains(emotion)
+                FilterChip(
+                    selected = isSelected,
+                    onClick = {
+                        if (isSelected) onFeelingsChanged(activeFeelings - emotion)
+                        else if (activeFeelings.size < 3) onFeelingsChanged(activeFeelings + emotion)
+                    },
+                    label = { Text(emotion) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun JournalScreen(dao: AppDao, activeFeelings: Set<String>, journalHistory: List<JournalEntryEntity>) {
+    var title by remember { mutableStateOf("") }
+    var content by remember { mutableStateOf("") }
+    var reflection by remember { mutableStateOf("") }
+    var isLoading by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    
+    Column(modifier = Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Journal", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
+        
+        Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title (Optional)") }, modifier = Modifier.fillMaxWidth())
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = content, onValueChange = { content = it },
+                    label = { Text("Write your thoughts...") }, modifier = Modifier.fillMaxWidth().height(150.dp)
+                )
+                Text("Characters: ${content.length}", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp))
+                Spacer(modifier = Modifier.height(12.dp))
+                Button(
+                    onClick = {
+                        isLoading = true
+                        scope.launch {
+                            try {
+                                val prompt = "Provide a warm 2-sentence reflection on this journal entry: '$content'. Take into account that I currently feel: ${activeFeelings.joinToString()}."
+                                reflection = queryCloudflareAI(prompt)
+                            } catch(e: Exception) {
+                                reflection = "Thanks for writing this entry. Taking time to journal is a great step toward clarity."
+                            }
+                            isLoading = false
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = content.isNotBlank() && !isLoading
+                ) { Text("AI Reflection") }
+                if (isLoading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                
+                if (reflection.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text("AI Reflection:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    Text(reflection, style = MaterialTheme.typography.bodyMedium)
+                }
+                
+                Spacer(modifier = Modifier.height(16.dp))
+                Button(
+                    onClick = {
+                        scope.launch {
+                            dao.insertJournalEntry(JournalEntryEntity(title = title, content = content, reflection = reflection, timestamp = getCurrentTimestamp("MMM dd, yyyy h:mm a")))
+                            title = ""; content = ""; reflection = ""
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = content.isNotBlank()
+                ) { Text("Save Entry") }
+            }
+        }
+        
+        if (journalHistory.isNotEmpty()) {
+            Text("Past Entries", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+            journalHistory.forEach { entry ->
+                Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(if(entry.title.isNotBlank()) entry.title else "Untitled", fontWeight = FontWeight.Bold)
+                            Badge { Text(entry.timestamp) }
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(entry.content, style = MaterialTheme.typography.bodyMedium)
+                        if (!entry.reflection.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(entry.reflection, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
 fun HomeDashboardTab(
     onNavigateHome: () -> Unit,
     activeSelfCareGoal: ActiveGoal? = null,
-    checkInHistory: List<CheckInRecord> = emptyList(),
+    checkInHistory: List<CheckInRecordEntity> = emptyList(),
     lessonHistory: List<LessonActivity> = emptyList(),
     currentEncouragement: EncouragementRecord? = null,
     encouragementViewCount: Int = 0,
     onGetNewEncouragement: () -> Unit = {}
 ) {
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(LightBlueBackground)
-            .padding(24.dp)
-            .verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxSize().background(LightBlueBackground).padding(24.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Card(
             shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surface
-            ),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(
-                modifier = Modifier.padding(24.dp)
-            ) {
-                Text(
-                    text = "Welcome to Early Enlightenment!",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold
-                )
-
+            Column(modifier = Modifier.padding(24.dp)) {
+                Text("Welcome to Early Enlightenment!", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(8.dp))
-
-                Text(
-                    text = "Explore new topics, check in on your thoughts, and reflect with AI.",
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                Text("Explore new topics, check in on your thoughts, and reflect with AI.", color = MaterialTheme.colorScheme.onSurface)
             }
         }
 
@@ -1049,41 +875,16 @@ fun HomeDashboardTab(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Daily Encouragement",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer
-                        )
-                        Badge(containerColor = MaterialTheme.colorScheme.primary) {
-                            Text("Viewed: $encouragementViewCount")
-                        }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Daily Encouragement", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onTertiaryContainer)
+                        Badge(containerColor = MaterialTheme.colorScheme.primary) { Text("Viewed: $encouragementViewCount") }
                     }
                     Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "\"${enc.message}\"",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer
-                    )
+                    Text("\"${enc.message}\"", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onTertiaryContainer)
                     Spacer(modifier = Modifier.height(4.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Timestamp: ${enc.timestamp} (${enc.triggerSource})",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.8f)
-                        )
-                        TextButton(onClick = onGetNewEncouragement) {
-                            Text("New Message")
-                        }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Timestamp: ${enc.timestamp} (${enc.triggerSource})", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.8f))
+                        TextButton(onClick = onGetNewEncouragement) { Text("New Message") }
                     }
                 }
             }
@@ -1096,27 +897,12 @@ fun HomeDashboardTab(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Today's Active Self-Care Goal",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
-                        Badge {
-                            Text(goal.timestamp)
-                        }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Today's Active Self-Care Goal", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                        Badge { Text(goal.timestamp) }
                     }
                     Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = goal.text,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                    )
+                    Text(goal.text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSecondaryContainer)
                 }
             }
         }
@@ -1128,30 +914,13 @@ fun HomeDashboardTab(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "My Recent Check-Ins Activity",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    Text("My Recent Check-Ins Activity", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                     Spacer(modifier = Modifier.height(8.dp))
                     checkInHistory.take(2).forEach { record ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "\"${record.thought}\"",
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.weight(1f)
-                            )
+                        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("\"${record.thought}\"", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                             Spacer(modifier = Modifier.width(8.dp))
-                            Badge {
-                                Text(record.timestamp)
-                            }
+                            Badge { Text(record.timestamp) }
                         }
                     }
                 }
@@ -1165,107 +934,33 @@ fun HomeDashboardTab(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "My Recent Lesson Activity",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    Text("My Recent Lesson Activity", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                     Spacer(modifier = Modifier.height(8.dp))
                     lessonHistory.take(2).forEach { lesson ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = lesson.topicTitle,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.weight(1f)
-                            )
+                        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(lesson.topicTitle, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                             Spacer(modifier = Modifier.width(8.dp))
-                            Badge {
-                                Text(lesson.timestamp)
-                            }
+                            Badge { Text(lesson.timestamp) }
                         }
                     }
                 }
             }
         }
 
-        Card(
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surface
-            ),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(20.dp)) {
-                Text(
-                    text = "Your Learning Progress",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                LinearProgressIndicator(
-                    progress = { 0.35f },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "35% Completed - Keep up the great work!",
-                    style = MaterialTheme.typography.bodyLarge
-                )
-            }
-        }
-
-        OutlinedButton(
-            onClick = onNavigateHome,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text("Back to Home View")
-        }
+        OutlinedButton(onClick = onNavigateHome, modifier = Modifier.fillMaxWidth()) { Text("Back to Home View") }
     }
 }
 
 fun parseAndCleanSelfCareSteps(rawResponse: String): List<String> {
     val lines = rawResponse.split("\n", "\r").map { it.trim() }.filter { it.isNotBlank() }
     val steps = mutableListOf<String>()
-
     for (line in lines) {
-        val cleaned = line
-            .replace(Regex("^(Step\\s*\\d*[:.-]?|\\d+[:.-]|[-*•])\\s*"), "")
-            .trim()
-        if (cleaned.length > 5 && !cleaned.startsWith("Here are", ignoreCase = true) && !cleaned.startsWith("Based on", ignoreCase = true)) {
+        val cleaned = line.replace(Regex("^(Step\\s*\\d*[:.-]?|\\d+[:.-]|[-*•])\\s*"), "").trim()
+        if (cleaned.length > 5 && !cleaned.startsWith("Here are", true) && !cleaned.startsWith("Based on", true)) {
             steps.add(cleaned)
         }
     }
-
-    if (steps.isEmpty()) {
-        val candidates = mutableListOf<String>()
-        for (line in lines) {
-            val cleaned = line.replace(Regex("^[*-•]\\s*"), "").trim()
-            if (cleaned.isNotBlank()) {
-                candidates.add(cleaned)
-            }
-        }
-        var i = 0
-        val recommendations = mutableListOf<String>()
-        while (i < candidates.size) {
-            val current = candidates[i]
-            if (i + 1 < candidates.size && (current.startsWith("Step", ignoreCase = true) || current.length < 45)) {
-                recommendations.add("$current: ${candidates[i + 1]}")
-                i += 2
-            } else {
-                recommendations.add(current)
-                i += 1
-            }
-        }
-        return recommendations.take(4)
-    }
+    if (steps.isEmpty()) return lines.take(4)
     return steps.take(4)
 }
 
@@ -1273,51 +968,28 @@ fun parseAndCleanSelfCareSteps(rawResponse: String): List<String> {
 fun StepsScreen(
     currentAffirmation: String,
     onAffirmationChange: (String) -> Unit,
+    activeFeelings: Set<String>,
     activeGoal: ActiveGoal?,
     onSelectGoal: (ActiveGoal) -> Unit
 ) {
     var isLoading by remember { mutableStateOf(false) }
     var stepsList by remember { mutableStateOf<List<String>>(emptyList()) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    
+    var personalGoal by remember { mutableStateOf("") }
+    var suggestedStep by remember { mutableStateOf("") }
+    var isGoalLoading by remember { mutableStateOf(false) }
+    
     val coroutineScope = rememberCoroutineScope()
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(LightBlueBackground)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        Text(
-            text = "Best Small Steps",
-            style = MaterialTheme.typography.headlineMedium,
-            color = MaterialTheme.colorScheme.primary
-        )
-        Text(
-            text = "Discover personalized self-care solutions based on your current affirmation.",
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.secondary
-        )
-        Card(
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            modifier = Modifier.fillMaxWidth()
-        ) {
+    Column(modifier = Modifier.fillMaxSize().background(LightBlueBackground).padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text("Best Small Steps", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
+        
+        Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp)) {
-                Text(
-                    text = "Your Current Affirmation",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                Text("Your Current Affirmation", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                 Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = currentAffirmation,
-                    onValueChange = onAffirmationChange,
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Affirmation Context") },
-                    enabled = !isLoading
-                )
+                OutlinedTextField(value = currentAffirmation, onValueChange = onAffirmationChange, modifier = Modifier.fillMaxWidth(), label = { Text("Affirmation Context") }, enabled = !isLoading)
             }
         }
 
@@ -1325,88 +997,67 @@ fun StepsScreen(
             onClick = {
                 val affirmationText = currentAffirmation.trim()
                 if (affirmationText.isNotBlank() && !isLoading) {
-                    isLoading = true
-                    errorMessage = null
+                    isLoading = true; errorMessage = null
                     coroutineScope.launch {
                         try {
-                            val prompt = "Based on this mood affirmation: '$affirmationText', generate 4 small, realistic, and practical self-care steps to improve mood. List each step clearly."
+                            val feelingsContext = if (activeFeelings.isNotEmpty()) " and my current feelings are: ${activeFeelings.joinToString()}" else ""
+                            val prompt = "Based on this mood affirmation: '$affirmationText'$feelingsContext, generate 4 small, realistic, and practical self-care steps to improve mood. List each step clearly."
                             val response = queryCloudflareAI(prompt)
                             stepsList = parseAndCleanSelfCareSteps(response)
                         } catch (e: Exception) {
-                            errorMessage = "Error fetching self-care steps: ${e.localizedMessage ?: "Please check your network."}"
-                        } finally {
-                            isLoading = false
-                        }
+                            errorMessage = "Error fetching self-care steps: ${e.localizedMessage}"
+                        } finally { isLoading = false }
                     }
                 }
             },
-            modifier = Modifier.fillMaxWidth(),
-            enabled = !isLoading && currentAffirmation.isNotBlank()
-        ) {
-            Text("Best Small Steps")
-        }
+            modifier = Modifier.fillMaxWidth(), enabled = !isLoading && currentAffirmation.isNotBlank()
+        ) { Text("Best Small Steps") }
 
-        if (isLoading) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-        }
-
-        errorMessage?.let { err ->
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = err,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.padding(12.dp)
-                )
-            }
-        }
+        if (isLoading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        errorMessage?.let { err -> Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) { Text(err, color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.padding(12.dp)) } }
 
         if (stepsList.isNotEmpty()) {
-            Text(
-                text = "Recommended Self-Care Solutions:",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
-            )
-
-            LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                items(stepsList) { step ->
-                    val goalTimestamp = activeGoal?.timestamp
-                    val isSelected = activeGoal != null && activeGoal.text == step
-                    Card(
-                        shape = RoundedCornerShape(12.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer
-                            else MaterialTheme.colorScheme.surface
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Text(
-                                text = step,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                                else MaterialTheme.colorScheme.onSurface
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            TextButton(
-                                onClick = {
-                                    val goal = ActiveGoal(step, getCurrentTimestamp("h:mm a"))
-                                    onSelectGoal(goal)
-                                }
-                            ) {
-                                Text(
-                                    if (isSelected) "✓ Active Goal Set (Set at $goalTimestamp)"
-                                    else "+ Set as Active Goal for Home"
-                                )
-                            }
-                        }
+            Text("Recommended Self-Care Solutions:", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+            stepsList.forEach { step ->
+                val isSelected = activeGoal != null && activeGoal.text == step
+                Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(step, style = MaterialTheme.typography.bodyLarge, color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        TextButton(onClick = { onSelectGoal(ActiveGoal(step, getCurrentTimestamp("h:mm a"))) }) { Text(if (isSelected) "✓ Active Goal Set" else "+ Set as Active Goal for Home") }
                     }
+                }
+            }
+        }
+        
+        Spacer(modifier = Modifier.height(16.dp))
+        Text("Personal Goal Step Suggestion", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+        Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                OutlinedTextField(value = personalGoal, onValueChange = { personalGoal = it }, label = { Text("Enter a large personal goal") }, modifier = Modifier.fillMaxWidth())
+                Spacer(modifier = Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        isGoalLoading = true
+                        coroutineScope.launch {
+                            try {
+                                suggestedStep = queryCloudflareAI("Suggest one small realistic starting step for this personal goal: '$personalGoal'")
+                            } catch(e: Exception) {}
+                            isGoalLoading = false
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = personalGoal.isNotBlank() && !isGoalLoading
+                ) { Text("Suggest a Small Step") }
+                
+                if (isGoalLoading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                
+                if (suggestedStep.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text("AI Suggestion:", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Text(suggestedStep, style = MaterialTheme.typography.bodyMedium)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    TextButton(onClick = { onSelectGoal(ActiveGoal(suggestedStep, getCurrentTimestamp("h:mm a"))) }) { Text("Set as Active Goal") }
                 }
             }
         }
@@ -1416,70 +1067,25 @@ fun StepsScreen(
 data class LessonTopic(val title: String, val category: String, val description: String)
 
 @Composable
-fun LessonsScreen(
-    lessonHistory: List<LessonActivity> = emptyList(),
-    onCompleteLesson: (LessonActivity) -> Unit = {}
-) {
-    val topics = remember {
-        listOf(
-            LessonTopic("Mathematics & Logic", "STEM", "Algebra, Geometry, and analytical problem solving."),
-            LessonTopic("Physical Sciences", "STEM", "Physics, Chemistry, and scientific inquiry fundamentals."),
-            LessonTopic("Literature & Composition", "Humanities", "Reading comprehension, essay structure, and critical analysis."),
-            LessonTopic("World History", "Humanities", "Key historical eras, civilizations, and global events."),
-            LessonTopic("Computer Science & AI", "Technology", "Coding fundamentals, algorithms, and artificial intelligence basics.")
-        )
-    }
-
+fun LessonsScreen(lessonHistory: List<LessonActivity> = emptyList(), onCompleteLesson: (LessonActivity) -> Unit = {}) {
+    val topics = remember { listOf(LessonTopic("Mathematics & Logic", "STEM", "Algebra, Geometry, and analytical problem solving."), LessonTopic("Physical Sciences", "STEM", "Physics, Chemistry, and scientific inquiry fundamentals."), LessonTopic("Literature & Composition", "Humanities", "Reading comprehension, essay structure, and critical analysis."), LessonTopic("World History", "Humanities", "Key historical eras, civilizations, and global events."), LessonTopic("Computer Science & AI", "Technology", "Coding fundamentals, algorithms, and artificial intelligence basics.")) }
     var selectedTopic by remember { mutableStateOf<LessonTopic?>(null) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(LightBlueBackground)
-            .padding(16.dp)
-    ) {
-        Text(
-            text = "Educational Topics",
-            style = MaterialTheme.typography.headlineMedium,
-            color = MaterialTheme.colorScheme.primary
-        )
+    Column(modifier = Modifier.fillMaxSize().background(LightBlueBackground).padding(16.dp)) {
+        Text("Educational Topics", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
         Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = "Select a topic below to view lessons and start studying.",
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.secondary
-        )
+        Text("Select a topic below to view lessons and start studying.", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.secondary)
 
         if (lessonHistory.isNotEmpty()) {
             Spacer(modifier = Modifier.height(12.dp))
-            Card(
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(12.dp)) {
-                    Text(
-                        text = "My Studied Lessons History",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    Text("My Studied Lessons History", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                     Spacer(modifier = Modifier.height(6.dp))
                     lessonHistory.take(3).forEach { item ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 2.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "• ${item.topicTitle} (${item.category})",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            Badge {
-                                Text(item.timestamp)
-                            }
+                        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("• ${item.topicTitle} (${item.category})", style = MaterialTheme.typography.bodySmall)
+                            Badge { Text(item.timestamp) }
                         }
                     }
                 }
@@ -1488,43 +1094,16 @@ fun LessonsScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        LazyColumn(
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.fillMaxSize()
-        ) {
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize()) {
             items(topics) { topic ->
-                Card(
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surface
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { selectedTopic = topic }
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = topic.title,
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Badge {
-                                Text(topic.category)
-                            }
+                Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth().clickable { selectedTopic = topic }) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(topic.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                            Badge { Text(topic.category) }
                         }
                         Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = topic.description,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                        Text(topic.description, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
                     }
                 }
             }
@@ -1535,31 +1114,9 @@ fun LessonsScreen(
         AlertDialog(
             onDismissRequest = { selectedTopic = null },
             title = { Text(topic.title) },
-            text = {
-                Column {
-                    Text(text = "Category: ${topic.category}", fontWeight = FontWeight.Bold)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(text = "Detailed lessons for ${topic.title} will be loaded here. Ready to start studying?")
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val activity = LessonActivity(
-                        topicTitle = topic.title,
-                        category = topic.category,
-                        timestamp = getCurrentTimestamp("h:mm:ss a")
-                    )
-                    onCompleteLesson(activity)
-                    selectedTopic = null
-                }) {
-                    Text("Start Lesson")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { selectedTopic = null }) {
-                    Text("Close")
-                }
-            }
+            text = { Column { Text("Category: ${topic.category}", fontWeight = FontWeight.Bold); Spacer(modifier = Modifier.height(8.dp)); Text("Detailed lessons for ${topic.title} will be loaded here. Ready to start studying?") } },
+            confirmButton = { TextButton(onClick = { onCompleteLesson(LessonActivity(topic.title, topic.category, getCurrentTimestamp("h:mm:ss a"))); selectedTopic = null }) { Text("Start Lesson") } },
+            dismissButton = { TextButton(onClick = { selectedTopic = null }) { Text("Close") } }
         )
     }
 }
@@ -1574,36 +1131,19 @@ suspend fun queryCloudflareAI(question: String): String = withContext(Dispatcher
         connectTimeout = 15000
         readTimeout = 15000
     }
-
     try {
-        val jsonInput = JSONObject().apply {
-            put("question", question)
-        }.toString()
-
-        connection.outputStream.use { os ->
-            os.write(jsonInput.toByteArray(Charsets.UTF_8))
-        }
-
+        val jsonInput = JSONObject().apply { put("question", question) }.toString()
+        connection.outputStream.use { os -> os.write(jsonInput.toByteArray(Charsets.UTF_8)) }
         val responseCode = connection.responseCode
         if (responseCode in 200..299) {
-            val responseString = BufferedReader(InputStreamReader(connection.inputStream, Charsets.UTF_8)).use { reader ->
-                reader.readText()
-            }
+            val responseString = BufferedReader(InputStreamReader(connection.inputStream, Charsets.UTF_8)).use { it.readText() }
             val jsonResponse = JSONObject(responseString)
-            if (jsonResponse.has("answer")) {
-                jsonResponse.getString("answer")
-            } else {
-                throw Exception("Response missing 'answer' field.")
-            }
+            if (jsonResponse.has("answer")) jsonResponse.getString("answer") else throw Exception("Response missing 'answer' field.")
         } else {
-            val errorString = connection.errorStream?.let { stream ->
-                BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
-            } ?: "HTTP error code: $responseCode"
+            val errorString = connection.errorStream?.let { stream -> BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() } } ?: "HTTP error code: $responseCode"
             throw Exception(errorString)
         }
-    } finally {
-        connection.disconnect()
-    }
+    } finally { connection.disconnect() }
 }
 
 @Composable
@@ -1614,81 +1154,28 @@ fun AiTutorScreen() {
     var errorMessage by remember { mutableStateOf<String?>(null) }
     val coroutineScope = rememberCoroutineScope()
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(LightBlueBackground)
-            .padding(16.dp)
-    ) {
+    Column(modifier = Modifier.fillMaxSize().background(LightBlueBackground).padding(16.dp)) {
         errorMessage?.let { err ->
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = err,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.padding(12.dp)
-                )
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer), modifier = Modifier.fillMaxWidth()) {
+                Text(err, color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.padding(12.dp))
             }
             Spacer(modifier = Modifier.height(12.dp))
         }
 
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-        ) {
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (chatMessages.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        text = "Ask your AI Tutor anything about your studies!",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
-                    )
-                }
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Ask your AI Tutor anything about your studies!", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)) }
             } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(chatMessages) { msg ->
-                        Card(
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (msg.sender == "You") MaterialTheme.colorScheme.primaryContainer
-                                else MaterialTheme.colorScheme.surface
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
+                        Card(colors = CardDefaults.cardColors(containerColor = if (msg.sender == "You") MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.padding(12.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = msg.sender,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (msg.sender == "You") MaterialTheme.colorScheme.onPrimaryContainer
-                                        else MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Badge(
-                                        containerColor = if (msg.sender == "You") MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
-                                        else MaterialTheme.colorScheme.secondaryContainer
-                                    ) {
-                                        Text(
-                                            text = msg.timestamp,
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
-                                    }
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text(msg.sender, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = if (msg.sender == "You") MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
+                                    Badge(containerColor = if (msg.sender == "You") MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.secondaryContainer) { Text(msg.timestamp, style = MaterialTheme.typography.labelSmall) }
                                 }
                                 Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = msg.text,
-                                    color = if (msg.sender == "You") MaterialTheme.colorScheme.onPrimaryContainer
-                                    else MaterialTheme.colorScheme.onSurface
-                                )
+                                Text(msg.text, color = if (msg.sender == "You") MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
                             }
                         }
                     }
@@ -1696,56 +1183,27 @@ fun AiTutorScreen() {
             }
         }
 
-        if (isLoading) {
-            Spacer(modifier = Modifier.height(8.dp))
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-        }
-
+        if (isLoading) { Spacer(modifier = Modifier.height(8.dp)); LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
         Spacer(modifier = Modifier.height(12.dp))
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            OutlinedTextField(
-                value = promptText,
-                onValueChange = { promptText = it },
-                placeholder = { Text("Ask your AI tutor a question...") },
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 8.dp),
-                enabled = !isLoading
-            )
-
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(value = promptText, onValueChange = { promptText = it }, placeholder = { Text("Ask your AI tutor a question...") }, modifier = Modifier.weight(1f).padding(end = 8.dp), enabled = !isLoading)
             Button(
                 onClick = {
                     val prompt = promptText.trim()
                     if (prompt.isNotBlank() && !isLoading) {
                         promptText = ""
-                        val userTimestamp = getCurrentTimestamp("h:mm:ss a")
-                        chatMessages.add(ChatMessage("You", prompt, userTimestamp))
-                        isLoading = true
-                        errorMessage = null
-
+                        chatMessages.add(ChatMessage("You", prompt, getCurrentTimestamp("h:mm:ss a")))
+                        isLoading = true; errorMessage = null
                         coroutineScope.launch {
-                            try {
-                                val aiReply = queryCloudflareAI(prompt)
-                                val aiTimestamp = getCurrentTimestamp("h:mm:ss a")
-                                chatMessages.add(ChatMessage("AI Tutor", aiReply, aiTimestamp))
-                            } catch (e: Exception) {
-                                errorMessage = "Network Error: ${e.localizedMessage ?: "Failed to reach AI worker."}"
-                                val sysTimestamp = getCurrentTimestamp("h:mm:ss a")
-                                chatMessages.add(ChatMessage("System", "Failed to generate AI response. Please check your connection.", sysTimestamp))
-                            } finally {
-                                isLoading = false
-                            }
+                            try { chatMessages.add(ChatMessage("AI Tutor", queryCloudflareAI(prompt), getCurrentTimestamp("h:mm:ss a"))) }
+                            catch (e: Exception) { errorMessage = "Network Error: ${e.localizedMessage}"; chatMessages.add(ChatMessage("System", "Failed to generate AI response.", getCurrentTimestamp("h:mm:ss a"))) }
+                            finally { isLoading = false }
                         }
                     }
                 },
                 enabled = !isLoading && promptText.isNotBlank()
-            ) {
-                Text("Send")
-            }
+            ) { Text("Send") }
         }
     }
 }
