@@ -686,7 +686,7 @@ The project is currently in active development, with features integrated across 
 |---|:---:|:---:|---|
 | **Jaydan's Steps Screen (Task 3a)** | **Jaydan Bridges (Navigator)** | ✅ **Completed & Verified** | Built `StepsScreen` with **"Best Small Steps"** button, affirmation input card, coroutine call to Cloudflare Workers AI, loading indicator, error handling, and `LazyColumn` self-care cards. |
 | **Jaydan's Feature Link (Task 3b)** | **Jaydan Bridges (Navigator)** | ✅ **Completed & Verified** | Built **"+ Set as Active Goal for Home"** action on self-care step cards, which updates and displays on the **Home Dashboard** under *"Today's Active Self-Care Goal"*. |
-| **Peyton's Home Screen (Task 1a & 1b)** | Peyton Lucas (Driver) | ✅ **Completed** | Navigation & Home view scaffold ready. Teammate to implement "What's on your mind?" form, API-Ninjas quote fetcher, and top 3 keyword pill selectors. |
+| **Peyton's Home Screen (Task 1a & 1b)** | Peyton Lucas (Driver) | ✅ **Completed** | Home view complete. Implemented "What's on your mind?" form, API-Ninjas quote fetcher, and top 3 keyword pill selectors. |
 | **Taylor's Affirmation Screen (Task 2a & 2b)** | Taylor McDile (Tester) | ✅ **Completed** | Affirmation page integrated, featuring text-to-speech, joke generation, and keyword filtering. |
 | **Task 5 — Welcome Screen** | Jaydan Bridges | ✅ **Completed** | Built initial landing view with check-in initiation, daily encouragement cards, and activity summary cards. |
 | **Task 6 — Main Journaling Screen** | Jaydan Bridges | ✅ **Completed** | Multi-line text box for journal entries, character counter, entry title input, date/timestamping, and AI reflection. |
